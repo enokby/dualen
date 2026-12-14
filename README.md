@@ -14,10 +14,9 @@ Download the installer for your system from the repository's **Releases** page.
 |---|---|---|
 | Windows 10/11 | `Dualen-<version>-windows-x64-setup.exe` | Not code-signed: SmartScreen asks you to confirm (**More info**, then **Run anyway**). |
 | Ubuntu 24.04 or later | `Dualen-<version>-ubuntu-amd64.deb` | `sudo apt install ./Dualen-<version>-ubuntu-amd64.deb` |
-| macOS 14.6 or later | `...-macos-arm64.dmg` (Apple silicon) or `...-macos-amd64.dmg` (Intel) | Not notarized: after the first try, allow it in **System Settings > Privacy & Security**. |
 
-ffmpeg is included in the Windows and macOS installers. On Ubuntu it is
-installed as a dependency.
+ffmpeg is included in the Windows installer. On Ubuntu it is installed as a
+dependency. There is no macOS installer; see [Building](#building).
 
 ## Using it
 
@@ -49,7 +48,7 @@ Android TV box.
 
 | | Windows | Ubuntu | macOS |
 |---|---|---|---|
-| State | Tested with a real TV | Tested in a container, not yet with a TV or a real desktop | Builds are type-checked only; never run |
+| State | Tested with a real TV | Tested in a container, not yet with a TV or a real desktop | Not built by CI; never run |
 | Screen capture | Graphics Capture | X11: `x11grab`. Wayland: the system asks which screen to share, and the pointer is not shown | ScreenCaptureKit (asks for Screen Recording permission) |
 | Sound | What the default output plays | Redirected to a temporary "Dualen" output while casting | Core Audio tap (asks for permission) |
 
@@ -87,8 +86,8 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-GitHub Actions builds the four installers and publishes them as a release. Pull
-requests and manual runs build them without publishing.
+GitHub Actions builds the Windows and Ubuntu installers and publishes them as a
+release. Pull requests and manual runs build them without publishing.
 
 ## Options
 
