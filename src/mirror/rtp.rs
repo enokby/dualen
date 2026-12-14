@@ -11,6 +11,9 @@ const MAX_PACKET: usize = 1472;
 const HEADER_LEN: usize = 19;
 /// The protocol allows this many unacknowledged frames.
 const MAX_IN_FLIGHT: usize = 120;
+/// The TV repeats a request for a missing packet until it arrives. Answering
+/// every repeat floods the network, so a packet just sent is not sent again.
+const RESEND_AFTER: Duration = Duration::from_millis(50);
 
 /// A sent frame, kept until the TV acknowledges it.
 struct Sent {
@@ -19,6 +22,8 @@ struct Sent {
     key: bool,
     timestamp: u32,
     encrypted: Vec<u8>,
+    /// When each packet last went out.
+    sent_at: Vec<Option<Instant>>,
 }
 
 impl Sent {
@@ -112,6 +117,7 @@ impl Stream {
         self.octets = self.octets.wrapping_add(data.len() as u32);
         // A lost or refused datagram is handled like any other loss.
         let _ = socket.send(&p);
+        self.history[index].sent_at[packet_id] = Some(Instant::now());
     }
 
     /// `captured` is when the picture or sound happened, on the `start` clock.
@@ -137,13 +143,16 @@ impl Stream {
         if self.checkpoint == id - 1 {
             self.last_progress = Instant::now();
         }
-        self.history.push_back(Sent {
+        let mut frame = Sent {
             id,
             referenced: if key_frame { id } else { id - 1 },
             key: key_frame,
             timestamp: self.rtp_time(start, captured),
             encrypted: data,
-        });
+            sent_at: Vec::new(),
+        };
+        frame.sent_at = vec![None; frame.packet_count()];
+        self.history.push_back(frame);
         if self.history.len() > MAX_IN_FLIGHT {
             self.history.pop_front();
         }
@@ -212,6 +221,13 @@ impl Stream {
                     .collect()
             };
             for packet_id in wanted {
+                // `None` for a packet number the frame does not have.
+                let Some(&sent_at) = self.history[index].sent_at.get(packet_id) else {
+                    continue;
+                };
+                if sent_at.is_some_and(|t| t.elapsed() < RESEND_AFTER) {
+                    continue;
+                }
                 self.send_packet(socket, index, packet_id);
                 self.stats.resent += 1;
             }
@@ -250,4 +266,28 @@ pub fn on_rtcp(socket: &UdpSocket, streams: &mut [&mut Stream], mut data: &[u8])
         }
     }
     picture_lost
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_requests_do_not_repeat_the_packet() {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.connect(socket.local_addr().unwrap()).unwrap();
+        let mut stream = Stream::new(1, 127, 48_000, [0; 16], [0; 16]);
+        let start = Instant::now();
+        stream.send_frame(&socket, vec![0; 100], true, start, start);
+        // Nothing acknowledged yet; all of frame 0 is missing.
+        let request = [0xff, 1, 0, 0, 0, 0xff, 0xff, 0];
+
+        stream.on_feedback(&socket, &request);
+        assert_eq!(stream.stats.resent, 0, "it has only just been sent");
+
+        std::thread::sleep(RESEND_AFTER);
+        stream.on_feedback(&socket, &request);
+        stream.on_feedback(&socket, &request);
+        assert_eq!(stream.stats.resent, 1);
+    }
 }

@@ -1,3 +1,6 @@
+// No console window when started from the Start menu or a shortcut.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod audio;
 mod cast;
 mod encoder;
@@ -91,21 +94,25 @@ struct Args {
     hls_dir: Option<PathBuf>,
 }
 
-/// Closes the console window that Windows opens when the program is started by
-/// double-click. A terminal we were launched from is left alone.
-#[cfg(windows)]
-fn close_own_console() {
-    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
-    let mut ids = [0u32; 2];
+/// Windows gives this program no console of its own, so text output goes to
+/// the terminal it was started from, if any.
+fn attach_to_terminal() {
+    #[cfg(windows)]
     unsafe {
-        if GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) == 1 {
-            FreeConsole();
-        }
+        use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+        AttachConsole(ATTACH_PARENT_PROCESS);
     }
 }
 
 fn main() -> Result<()> {
-    let args = Args::parse();
+    // `--help`, `--version` and mistakes are reported here.
+    let args = Args::try_parse().unwrap_or_else(|e| {
+        attach_to_terminal();
+        e.exit()
+    });
+    if args.cli || args.self_test {
+        attach_to_terminal();
+    }
 
     // Before anything else: this process's stdout carries video frames.
     #[cfg(target_os = "linux")]
@@ -116,8 +123,6 @@ fn main() -> Result<()> {
     let log_path = (!args.cli && !args.self_test).then(|| std::env::temp_dir().join("dualen.log"));
     match &log_path {
         Some(path) => {
-            #[cfg(windows)]
-            close_own_console();
             let file = std::fs::File::create(path)
                 .with_context(|| format!("creating {}", path.display()))?;
             tracing_subscriber::fmt().with_ansi(false).with_writer(Mutex::new(file)).init();

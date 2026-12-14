@@ -37,7 +37,9 @@ pub struct Options {
 pub struct Session<'rt> {
     // Fields are dropped in this order.
     kind: Kind<'rt>,
-    _mute: Option<SpeakerMute>,
+    // Only read on Windows; elsewhere it is held to be dropped.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    mute: Option<SpeakerMute>,
 }
 
 enum Kind<'rt> {
@@ -70,7 +72,7 @@ impl<'rt> Session<'rt> {
         };
         // A mirroring TV that takes no sound leaves it on the PC.
         let silent_tv = matches!(&kind, Kind::Mirror { mirror, .. } if !mirror.has_audio);
-        Ok(Self { kind, _mute: mute.filter(|_| !silent_tv) })
+        Ok(Self { kind, mute: mute.filter(|_| !silent_tv) })
     }
 
     /// `None` means HLS should be used instead.
@@ -109,6 +111,11 @@ impl<'rt> Session<'rt> {
 
     /// Fails when the cast can no longer continue.
     pub fn check(&mut self) -> Result<()> {
+        // The user may have selected another sound output.
+        #[cfg(windows)]
+        if let Some(mute) = &mut self.mute {
+            mute.follow();
+        }
         match &mut self.kind {
             Kind::Mirror { mirror, capture } => {
                 check_capture(capture)?;

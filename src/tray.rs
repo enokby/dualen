@@ -9,6 +9,7 @@ use crate::session::{Options, Session};
 use crate::video::{self, Display};
 use anyhow::{Context, Result};
 use std::collections::HashMap;
+use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::Duration;
@@ -235,7 +236,13 @@ fn open_file(path: &std::path::Path) {
     } else {
         "xdg-open"
     };
-    if let Err(e) = std::process::Command::new(program).arg(path).spawn() {
+    let opened = std::process::Command::new(program)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+    if let Err(e) = opened {
         tracing::warn!("could not open {}: {e}", path.display());
     }
 }

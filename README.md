@@ -32,7 +32,8 @@ The icon turns green while casting. One display is cast at a time.
 
 While casting, the PC's speakers are muted so sound only comes from the TV,
 and restored when casting stops. If Dualen is killed instead of quit, unmute
-by hand.
+by hand. On Windows, you can select another output in the sound menu while
+casting: Dualen records and mutes that one instead.
 
 The screen is mirrored with sound, using the same protocol as Chrome's "Cast
 screen", so the TV is a fraction of a second behind the PC.
@@ -113,6 +114,13 @@ dualen.exe --width 3840 --height 2160
 ```
 
 `--help` lists everything.
+
+On Windows the program has no console of its own, so a terminal does not wait
+for it. With `--cli`, start it like this:
+
+```powershell
+Start-Process .\dualen.exe -ArgumentList '--cli' -NoNewWindow -Wait
+```
 
 ## Troubleshooting
 
