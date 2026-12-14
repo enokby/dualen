@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dualen
+Comment=Mirror your screen and sound to a TV
+Exec=dualen
+Icon=dualen
+Terminal=false
+Categories=AudioVideo;Video;

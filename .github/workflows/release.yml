@@ -1,0 +1,145 @@
+name: Release
+
+# Pushing a tag such as v1.0.0 builds the installers and publishes a release.
+# Pull requests and manual runs only build them.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        run: |
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            version=${GITHUB_REF#refs/tags/v}
+          else
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          fi
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.]+)?$ ]] || { echo "bad version: $version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-2025
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # No Visual C++ redistributable needed on the user's machine.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download ffmpeg
+        shell: pwsh
+        run: |
+          $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          Invoke-WebRequest $url -OutFile ff.zip
+          $want = (Invoke-RestMethod "$url.sha256").ToString().Trim().Split()[0]
+          if ((Get-FileHash ff.zip -Algorithm SHA256).Hash -ne $want) { throw "ffmpeg checksum mismatch" }
+          Expand-Archive ff.zip ffx
+          $dir = (Get-ChildItem ffx -Directory)[0].FullName
+          New-Item -ItemType Directory -Force ffmpeg | Out-Null
+          Copy-Item "$dir\bin\ffmpeg.exe", "$dir\LICENSE" ffmpeg
+      - run: cargo build --release --locked
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          function Find-Iscc {
+            Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup *\ISCC.exe", "$env:ProgramFiles\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+          }
+          if (-not (Find-Iscc)) { choco install innosetup --no-progress -y }
+          & (Find-Iscc).FullName "/DVersion=$env:VERSION" packaging\windows\dualen.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*.exe
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-3-dev libayatana-appindicator3-dev libxdo-dev libpipewire-0.3-dev \
+            libclang-dev libxcb1-dev libxrandr-dev libdbus-1-dev libwayland-dev libegl-dev libgbm-dev \
+            ffmpeg pulseaudio pulseaudio-utils xvfb xauth
+      - run: cargo build --release --locked
+      - name: Test capture and encoders on a virtual screen
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=test
+          pactl set-default-sink test
+          xvfb-run -s "-screen 0 1280x720x24" target/release/dualen --self-test
+      - name: Build the .deb
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build --deb-version "$VERSION" \
+            --output "dist/Dualen-$VERSION-ubuntu-amd64.deb"
+      - name: Check that the package installs
+        run: sudo apt-get install -y ./dist/*.deb && dualen --version
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/*.deb
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: amd64
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: "14.6"
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --release --locked
+      - run: bash packaging/macos/bundle.sh "$VERSION" ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, windows, linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd dist
+          sha256sum Dualen-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Dualen $VERSION" --generate-notes Dualen-* SHA256SUMS.txt

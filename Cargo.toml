@@ -1,0 +1,59 @@
+[package]
+name = "dualen"
+version = "0.1.0"
+edition = "2021"
+description = "Mirror your screen and sound to a TV"
+
+[[bin]]
+name = "dualen"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+axum = "0.7"
+tower-http = { version = "0.5", features = ["fs", "set-header"] }
+mdns-sd = "0.11"
+rust_cast = "0.19"
+tempfile = "3"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+tray-icon = "0.28.0"
+tao = "0.38.0"
+aes = "0.8"
+ctr = "0.9"
+getrandom = "0.2"
+rustls = "0.23"
+serde_json = "1"
+
+# Screen capture, audio capture and speaker muting differ per system.
+[target.'cfg(windows)'.dependencies]
+windows-capture = "1"
+wasapi = "0.15"
+windows-sys = { version = "0.101.0", features = ["Win32_System_Console", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.61", features = ["Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+xcap = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+xcap = "0.10"
+cpal = "0.18"
+
+# Puts the icon into the .exe.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+# The Ubuntu package (`cargo deb`). ffmpeg comes in as a dependency.
+[package.metadata.deb]
+name = "dualen"
+maintainer = "Dualen developers"
+section = "video"
+depends = "$auto, ffmpeg, pulseaudio-utils, libayatana-appindicator3-1, xdg-desktop-portal"
+recommends = "libnotify-bin"
+assets = [
+    ["target/release/dualen", "usr/bin/", "755"],
+    ["packaging/linux/dualen.desktop", "usr/share/applications/", "644"],
+    ["assets/dualen-256.png", "usr/share/icons/hicolor/256x256/apps/dualen.png", "644"],
+]
